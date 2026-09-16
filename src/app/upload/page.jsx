@@ -31,14 +31,35 @@ export default function UploadPage() {
       "image/png",
     ];
 
-    if (!allowedTypes.includes(file.type)) {
+    // Some browsers may not correctly provide the MIME type,
+    // so we also check the file extension.
+    const extension = file.name
+      .split(".")
+      .pop()
+      ?.toLowerCase();
+
+    const allowedExtensions = [
+      "pdf",
+      "doc",
+      "docx",
+      "jpg",
+      "jpeg",
+      "png",
+    ];
+
+    const validType =
+      allowedTypes.includes(file.type) ||
+      allowedExtensions.includes(extension);
+
+    if (!validType) {
       setError(
-        "Unsupported file format. Please upload PDF, DOC, DOCX, JPG or PNG."
+        "Unsupported file format. Please upload PDF, DOC, DOCX, JPG, JPEG or PNG."
       );
       setSelectedFile(null);
       return;
     }
 
+    // 10 MB maximum
     if (file.size > 10 * 1024 * 1024) {
       setError("File size must not exceed 10 MB.");
       setSelectedFile(null);
@@ -46,6 +67,39 @@ export default function UploadPage() {
     }
 
     setSelectedFile(file);
+  }
+
+  function getFileCategory(file) {
+    if (!file) return "";
+
+    const extension = file.name
+      .split(".")
+      .pop()
+      ?.toLowerCase();
+
+    if (["jpg", "jpeg", "png"].includes(extension)) {
+      return "image";
+    }
+
+    if (extension === "pdf") {
+      return "pdf";
+    }
+
+    if (["doc", "docx"].includes(extension)) {
+      return "word";
+    }
+
+    return "unknown";
+  }
+
+  function getFileIcon(file) {
+    const category = getFileCategory(file);
+
+    if (category === "image") return "🖼️";
+    if (category === "pdf") return "📄";
+    if (category === "word") return "📝";
+
+    return "📁";
   }
 
   async function handleUploadAndScan(event) {
@@ -61,9 +115,9 @@ export default function UploadPage() {
       setError("");
       setSuccess("");
 
-      // --------------------------------
+      // ==========================================
       // STEP 1: Upload document
-      // --------------------------------
+      // ==========================================
 
       const formData = new FormData();
 
@@ -78,8 +132,7 @@ export default function UploadPage() {
         }
       );
 
-      const uploadData =
-        await uploadResponse.json();
+      const uploadData = await uploadResponse.json();
 
       if (!uploadResponse.ok) {
         setError(
@@ -100,12 +153,12 @@ export default function UploadPage() {
       }
 
       setSuccess(
-        "Document uploaded. Starting AI analysis..."
+        "Document uploaded. Starting document analysis..."
       );
 
-      // --------------------------------
+      // ==========================================
       // STEP 2: Create scan
-      // --------------------------------
+      // ==========================================
 
       const scanResponse = await fetch(
         "/api/scans/create",
@@ -142,9 +195,9 @@ export default function UploadPage() {
         return;
       }
 
-      // --------------------------------
+      // ==========================================
       // STEP 3: Open results page
-      // --------------------------------
+      // ==========================================
 
       router.push(`/results/${scanId}`);
     } catch (error) {
@@ -161,33 +214,72 @@ export default function UploadPage() {
     }
   }
 
+  function removeFile() {
+    setSelectedFile(null);
+    setError("");
+    setSuccess("");
+
+    const input =
+      document.getElementById("document");
+
+    if (input) {
+      input.value = "";
+    }
+  }
+
   return (
     <main className="upload-page">
       <div className="upload-container">
 
         <div className="upload-card">
 
+          {/* Header */}
           <div className="upload-header">
             <h1>AI Identity Detection</h1>
 
             <p>
-              Upload a document to analyze
-              its authenticity.
+              Upload an identity document
+              to analyze its authenticity.
             </p>
           </div>
 
+          {/* Form */}
           <form
             className="upload-form"
             onSubmit={handleUploadAndScan}
           >
 
+            {/* Upload Box */}
             <div className="upload-box">
+
+              <div className="upload-icon">
+                ↑
+              </div>
+
+              <h2>
+                Upload Identity Document
+              </h2>
+
+              <p>
+                Choose an identity document
+                from your computer.
+              </p>
+
+              <p className="file-info">
+                Supported formats:
+                <br />
+                <strong>
+                  JPG, JPEG, PNG, PDF, DOC, DOCX
+                </strong>
+                <br />
+                Maximum size: 10 MB
+              </p>
 
               <label
                 htmlFor="document"
-                className="upload-label"
+                className="choose-button"
               >
-                Select Document
+                Choose File
               </label>
 
               <input
@@ -196,50 +288,85 @@ export default function UploadPage() {
                 accept=".pdf,.doc,.docx,.jpg,.jpeg,.png"
                 onChange={handleFileChange}
                 disabled={loading}
+                hidden
               />
-
-              <p className="upload-help">
-                PDF, DOC, DOCX, JPG or PNG
-                <br />
-                Maximum size: 10 MB
-              </p>
 
             </div>
 
+            {/* Selected File */}
             {selectedFile && (
               <div className="selected-file">
 
-                <strong>
-                  Selected File
-                </strong>
+                <div className="file-details">
 
-                <p>
-                  {selectedFile.name}
-                </p>
+                  <div className="file-symbol">
+                    {getFileIcon(selectedFile)}
+                  </div>
 
-                <small>
-                  {(
-                    selectedFile.size /
-                    (1024 * 1024)
-                  ).toFixed(2)}{" "}
-                  MB
-                </small>
+                  <div>
+                    <h3>
+                      {selectedFile.name}
+                    </h3>
+
+                    <p>
+                      {getFileCategory(
+                        selectedFile
+                      ).toUpperCase()}{" "}
+                      •{" "}
+                      {(
+                        selectedFile.size /
+                        (1024 * 1024)
+                      ).toFixed(2)}{" "}
+                      MB
+                    </p>
+                  </div>
+
+                </div>
+
+                <button
+                  type="button"
+                  className="remove-button"
+                  onClick={removeFile}
+                  disabled={loading}
+                >
+                  Remove
+                </button>
 
               </div>
             )}
 
+            {/* Processing Information */}
+            {selectedFile && (
+              <div className="processing-info">
+
+                <strong>
+                  What happens next?
+                </strong>
+
+                <p>
+                  Your document will be uploaded,
+                  scanned and analyzed for identity
+                  authenticity.
+                </p>
+
+              </div>
+            )}
+
+            {/* Error */}
             {error && (
-              <div className="upload-error">
+              <div className="error-message">
                 {error}
               </div>
             )}
 
+            {/* Success */}
             {success && (
-              <div className="upload-success">
+              <div className="success-message">
                 {success}
               </div>
             )}
 
+            {/* Upload Button */}
             <button
               type="submit"
               className="upload-button"

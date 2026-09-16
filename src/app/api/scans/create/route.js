@@ -11,15 +11,21 @@ import { analyzeDocument } from "@/lib/scanner";
 
 export const runtime = "nodejs";
 
+
+// ======================================================
+// POST /api/scans/create
+// ======================================================
+
 export async function POST(request) {
   let document = null;
 
   try {
     // --------------------------------------------------
-    // 1. Check authentication
+    // Authentication
     // --------------------------------------------------
 
-    const user = await getAuthenticatedUser();
+    const user =
+      await getAuthenticatedUser();
 
     if (!user) {
       return Response.json(
@@ -28,117 +34,152 @@ export async function POST(request) {
           message:
             "Unauthorized. Please login first.",
         },
-        { status: 401 }
+        {
+          status: 401,
+        }
       );
     }
 
+
     // --------------------------------------------------
-    // 2. Connect MongoDB
+    // Database
     // --------------------------------------------------
 
     await connectDB();
 
+
     // --------------------------------------------------
-    // 3. Read request body
+    // Read request body
     // --------------------------------------------------
 
-    const body = await request.json();
+    const body =
+      await request.json();
 
-    const { documentId } = body;
+    const documentId =
+      body?.documentId;
 
-    console.log(
-      "Scan request received. documentId:",
-      documentId
-    );
 
     if (!documentId) {
       return Response.json(
         {
           success: false,
-          message: "documentId is required",
+          message:
+            "Document ID is required.",
         },
-        { status: 400 }
+        {
+          status: 400,
+        }
       );
     }
 
+
     // --------------------------------------------------
-    // 4. Validate MongoDB ObjectId
+    // Validate ObjectId
     // --------------------------------------------------
 
-    if (!mongoose.Types.ObjectId.isValid(documentId)) {
+    if (
+      !mongoose.Types.ObjectId.isValid(
+        documentId
+      )
+    ) {
       return Response.json(
         {
           success: false,
-          message: "Invalid documentId",
+          message:
+            "Invalid document ID.",
         },
-        { status: 400 }
+        {
+          status: 400,
+        }
       );
     }
 
+
     // --------------------------------------------------
-    // 5. Find document belonging to logged-in user
+    // Find document owned by user
     // --------------------------------------------------
 
-    document = await Document.findOne({
-      _id: documentId,
-      userId: user._id,
-    });
+    document =
+      await Document.findOne({
+        _id: documentId,
+        userId: user._id,
+      });
+
 
     if (!document) {
       return Response.json(
         {
           success: false,
           message:
-            "Document not found or you do not have permission to access it.",
+            "Document not found.",
         },
-        { status: 404 }
+        {
+          status: 404,
+        }
       );
     }
 
+
     console.log(
-      "Document found:",
+      "=========================================="
+    );
+
+    console.log(
+      "SCAN STARTED"
+    );
+
+    console.log(
+      "Document:",
       document.fileName
     );
 
     console.log(
-      "Document path:",
+      "Document ID:",
+      document._id.toString()
+    );
+
+    console.log(
+      "File:",
       document.fileUrl
     );
 
     console.log(
-      "Document type:",
-      document.fileType
+      "=========================================="
     );
 
+
     // --------------------------------------------------
-    // 6. Check whether already scanned
+    // Check existing scan
     // --------------------------------------------------
 
     const existingScan =
       await ScanResult.findOne({
-        documentId: document._id,
-        userId: user._id,
+        documentId:
+          document._id,
+
+        userId:
+          user._id,
       });
+
 
     if (existingScan) {
       console.log(
-        "Existing scan found:",
-        existingScan._id.toString()
+        "Existing scan found."
       );
 
       return Response.json(
         {
           success: true,
+
           message:
             "Document has already been scanned.",
 
           scan: {
-            id: existingScan._id.toString(),
+            id:
+              existingScan._id.toString(),
 
-            documentId:
-              existingScan.documentId.toString(),
-
-            status: existingScan.status,
+            status:
+              existingScan.status,
 
             riskScore:
               existingScan.riskScore,
@@ -151,41 +192,39 @@ export async function POST(request) {
 
             analysis:
               existingScan.analysis,
-
-            createdAt:
-              existingScan.createdAt,
           },
         },
-        { status: 200 }
+        {
+          status: 200,
+        }
       );
     }
 
+
     // --------------------------------------------------
-    // 7. Mark document as processing
+    // Mark document processing
     // --------------------------------------------------
 
-    document.status = "processing";
+    document.status =
+      "processing";
 
     await document.save();
 
-    console.log(
-      "Document status changed to processing"
-    );
 
     // --------------------------------------------------
-    // 8. Extract document text
+    // STEP 1
+    // Extract document text
     // --------------------------------------------------
 
     console.log(
-      "Starting document extraction..."
+      "STEP 1: Extracting document text..."
     );
 
     const extractedDocument =
-      await extractDocumentText(document);
+      await extractDocumentText(
+        document
+      );
 
-    console.log(
-      "Extraction completed."
-    );
 
     console.log(
       "Extraction method:",
@@ -194,15 +233,64 @@ export async function POST(request) {
 
     console.log(
       "Extracted text length:",
-      extractedDocument?.text?.length || 0
+      extractedDocument?.text
+        ?.length || 0
     );
 
+    console.log(
+      "Page count:",
+      extractedDocument?.pageCount
+    );
+
+
     // --------------------------------------------------
-    // 9. Analyze document
+    // Check extraction error
+    // --------------------------------------------------
+
+    if (
+      extractedDocument?.method ===
+        "pdf-extraction-failed" ||
+      extractedDocument?.method ===
+        "docx-extraction-failed"
+    ) {
+      console.error(
+        "Document extraction failed:",
+        extractedDocument?.extractionError
+      );
+
+      document.status =
+        "failed";
+
+      await document.save();
+
+      return Response.json(
+        {
+          success: false,
+
+          message:
+            "Document text extraction failed.",
+
+          error:
+            extractedDocument?.extractionError ||
+            "Could not extract document text.",
+
+          extraction:
+            extractedDocument,
+        },
+        {
+          status: 422,
+        }
+      );
+    }
+
+
+    // --------------------------------------------------
+    // STEP 2
+    // Analyze document
     // --------------------------------------------------
 
     console.log(
-      "Starting document analysis..."
+      "STEP 2: Analyzing document..."
     );
 
     const analysis =
@@ -210,6 +298,7 @@ export async function POST(request) {
         document,
         extractedDocument
       );
+
 
     console.log(
       "Analysis completed."
@@ -225,19 +314,29 @@ export async function POST(request) {
       analysis.riskScore
     );
 
+
     // --------------------------------------------------
-    // 10. Save scan result
+    // STEP 3
+    // Save scan result
     // --------------------------------------------------
 
-    const scanResult =
+    console.log(
+      "STEP 3: Saving scan result..."
+    );
+
+    const scan =
       await ScanResult.create({
-        documentId: document._id,
+        documentId:
+          document._id,
 
-        userId: user._id,
+        userId:
+          user._id,
 
-        status: analysis.status,
+        status:
+          analysis.status,
 
-        riskScore: analysis.riskScore,
+        riskScore:
+          analysis.riskScore,
 
         detectedIssues:
           analysis.detectedIssues,
@@ -249,25 +348,37 @@ export async function POST(request) {
           analysis.analysis,
       });
 
-    console.log(
-      "Scan result saved:",
-      scanResult._id.toString()
-    );
 
     // --------------------------------------------------
-    // 11. Mark document completed
+    // Mark document completed
     // --------------------------------------------------
 
-    document.status = "completed";
+    document.status =
+      "completed";
 
     await document.save();
 
+
     console.log(
-      "Document status changed to completed"
+      "=========================================="
     );
 
+    console.log(
+      "SCAN COMPLETED SUCCESSFULLY"
+    );
+
+    console.log(
+      "Scan ID:",
+      scan._id.toString()
+    );
+
+    console.log(
+      "=========================================="
+    );
+
+
     // --------------------------------------------------
-    // 12. Return result
+    // Return response
     // --------------------------------------------------
 
     return Response.json(
@@ -275,75 +386,65 @@ export async function POST(request) {
         success: true,
 
         message:
-          "Document scanned successfully",
+          "Document scanned successfully.",
 
         scan: {
-          id: scanResult._id.toString(),
-
-          documentId:
-            scanResult.documentId.toString(),
+          id:
+            scan._id.toString(),
 
           status:
-            scanResult.status,
+            scan.status,
 
           riskScore:
-            scanResult.riskScore,
+            scan.riskScore,
 
           detectedIssues:
-            scanResult.detectedIssues,
+            scan.detectedIssues,
 
           extractedData:
-            scanResult.extractedData,
+            scan.extractedData,
 
           analysis:
-            scanResult.analysis,
+            scan.analysis,
 
           createdAt:
-            scanResult.createdAt,
+            scan.createdAt,
         },
       },
-      { status: 201 }
+      {
+        status: 201,
+      }
     );
+
   } catch (error) {
-    // --------------------------------------------------
-    // Error logging
-    // --------------------------------------------------
 
     console.error(
-      "===================================="
+      "=========================================="
     );
 
     console.error(
-      "SCAN CREATION ERROR"
+      "SCAN ERROR"
     );
 
     console.error(
-      "Message:",
-      error?.message
+      error
     );
 
     console.error(
-      "Stack:",
-      error?.stack
+      "=========================================="
     );
 
-    console.error(
-      "===================================="
-    );
 
     // --------------------------------------------------
-    // Mark document as failed
+    // Mark document failed
     // --------------------------------------------------
 
-    if (document?._id) {
+    if (document) {
       try {
-        document.status = "failed";
+        document.status =
+          "failed";
 
         await document.save();
-
-        console.log(
-          "Document status changed to failed"
-        );
       } catch (statusError) {
         console.error(
           "Could not update document status:",
@@ -352,8 +453,9 @@ export async function POST(request) {
       }
     }
 
+
     // --------------------------------------------------
-    // Return error
+    // Return detailed error
     // --------------------------------------------------
 
     return Response.json(
@@ -361,15 +463,15 @@ export async function POST(request) {
         success: false,
 
         message:
-          "Something went wrong while scanning the document",
+          "Something went wrong while scanning the document.",
 
-        // Development only
         error:
-          process.env.NODE_ENV === "development"
-            ? error?.message
-            : undefined,
+          error?.message ||
+          "Unknown scan error.",
       },
-      { status: 500 }
+      {
+        status: 500,
+      }
     );
   }
 }

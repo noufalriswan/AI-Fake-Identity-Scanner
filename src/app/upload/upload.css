@@ -262,3 +262,50 @@
     max-width: 180px;
   }
 }
+
+.upload-card {
+  background: white;
+  border-radius: 18px;
+  padding: 35px;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.06);
+}
+
+.upload-form {
+  width: 100%;
+}
+
+.processing-info {
+  margin-top: 20px;
+  padding: 15px 18px;
+  background: #f8fafc;
+  border: 1px solid #e2e8f0;
+  border-radius: 10px;
+}
+
+.processing-info strong {
+  display: block;
+  margin-bottom: 6px;
+  color: #111827;
+  font-size: 14px;
+}
+
+.processing-info p {
+  margin: 0;
+  color: #64748b;
+  font-size: 13px;
+  line-height: 1.5;
+}
+
+@media (max-width: 600px) {
+  .upload-card {
+    padding: 20px;
+  }
+
+  .selected-file {
+    flex-direction: column;
+  }
+
+  .remove-button {
+    width: 100%;
+  }
+}

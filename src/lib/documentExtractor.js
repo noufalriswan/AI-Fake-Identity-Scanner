@@ -1,172 +1,546 @@
 import fs from "fs/promises";
-import path from "path";
-import { extractText } from "unpdf";
-import * as mammoth from "mammoth";
+import { extractText, getDocumentProxy } from "unpdf";
+import mammoth from "mammoth";
+
+import { runPythonOCR } from "@/lib/pythonOCR";
+
+
+// ======================================================
+// Main Document Text Extraction
+// ======================================================
 
 export async function extractDocumentText(document) {
-  if (!document?.fileUrl) {
-    throw new Error("Document storage path is missing");
+  if (!document) {
+    throw new Error(
+      "Document information is missing"
+    );
   }
 
-  const filePath = path.join(
-    process.cwd(),
-    document.fileUrl
-  );
+  if (!document.fileUrl) {
+    throw new Error(
+      "Document file path is missing"
+    );
+  }
 
-  console.log("Reading document from:", filePath);
+  const relativePath =
+    document.fileUrl.replace(
+      /^storage[\\/]/,
+      ""
+    );
 
-  const buffer = await fs.readFile(filePath);
+  const filePath =
+    require("path").join(
+      process.cwd(),
+      "storage",
+      relativePath
+    );
 
   console.log(
-    "Document read successfully:",
-    buffer.length,
-    "bytes"
+    "=========================================="
   );
 
-  // ==========================================
-  // PDF
-  // ==========================================
+  console.log(
+    "Starting document extraction"
+  );
 
-  if (document.fileType === "application/pdf") {
-    try {
-      console.log("Starting PDF text extraction...");
+  console.log(
+    "File:",
+    document.fileName
+  );
 
-      const { text, totalPages } = await extractText(
-        new Uint8Array(buffer)
-      );
+  console.log(
+    "Type:",
+    document.fileType
+  );
 
-      const extractedText = Array.isArray(text)
-        ? text.join("\n")
-        : text || "";
+  console.log(
+    "Path:",
+    filePath
+  );
 
-      console.log(
-        "PDF extraction successful."
-      );
+  console.log(
+    "=========================================="
+  );
 
-      console.log(
-        "Pages:",
-        totalPages
-      );
 
-      console.log(
-        "Text length:",
-        extractedText.length
-      );
+  // ====================================================
+  // Check file exists
+  // ====================================================
 
-      return {
-        text: extractedText.trim(),
-        pageCount: totalPages || null,
-        method: "pdf-text-extraction",
-      };
-    } catch (error) {
-      console.error(
-        "PDF extraction failed:",
-        error
-      );
+  try {
+    await fs.access(filePath);
+  } catch (error) {
+    console.error(
+      "Document file does not exist:",
+      filePath
+    );
 
-      return {
-        text: "",
-        pageCount: null,
-        method: "pdf-extraction-failed",
-        extractionError:
-          error?.message ||
-          "PDF extraction failed",
-      };
-    }
+    throw new Error(
+      "Uploaded document file could not be found"
+    );
   }
 
-  // ==========================================
+
+  // ====================================================
+  // PDF
+  // ====================================================
+
+  if (
+    document.fileType ===
+    "application/pdf"
+  ) {
+    return await extractPdfText(
+      filePath
+    );
+  }
+
+
+  // ====================================================
   // DOCX
-  // ==========================================
+  // ====================================================
 
   if (
     document.fileType ===
     "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
   ) {
-    try {
-      console.log(
-        "Starting DOCX text extraction..."
-      );
-
-      const result =
-        await mammoth.extractRawText({
-          buffer,
-        });
-
-      const text = (
-        result?.value || ""
-      ).trim();
-
-      console.log(
-        "DOCX extraction successful."
-      );
-
-      console.log(
-        "Text length:",
-        text.length
-      );
-
-      return {
-        text,
-        pageCount: null,
-        method: "docx-text-extraction",
-      };
-    } catch (error) {
-      console.error(
-        "DOCX extraction failed:",
-        error
-      );
-
-      return {
-        text: "",
-        pageCount: null,
-        method: "docx-extraction-failed",
-        extractionError:
-          error?.message ||
-          "DOCX extraction failed",
-      };
-    }
+    return await extractDocxText(
+      filePath
+    );
   }
 
-  // ==========================================
-  // DOC
-  // ==========================================
+
+  // ====================================================
+  // Legacy DOC
+  // ====================================================
 
   if (
     document.fileType ===
     "application/msword"
   ) {
-    console.log(
-      "Legacy DOC format detected."
+    console.warn(
+      "Legacy DOC extraction is not supported yet."
     );
 
     return {
       text: "",
       pageCount: null,
-      method: "doc-extraction-pending",
+      method:
+        "doc-extraction-pending",
+      extractionError:
+        "Legacy DOC extraction is not currently supported",
     };
   }
 
-  // ==========================================
+
+  // ====================================================
   // JPG / PNG
-  // ==========================================
+  // ====================================================
 
   if (
-    document.fileType === "image/jpeg" ||
-    document.fileType === "image/png"
+    document.fileType ===
+      "image/jpeg" ||
+    document.fileType ===
+      "image/png"
   ) {
-    console.log(
-      "Image detected. OCR is currently disabled."
+    return await extractImageText(
+      filePath
     );
-
-    return {
-      text: "",
-      pageCount: null,
-      method: "ocr-pending",
-    };
   }
+
+
+  // ====================================================
+  // Unknown
+  // ====================================================
 
   throw new Error(
     `Unsupported document type: ${document.fileType}`
   );
+}
+
+
+// ======================================================
+// PDF Text Extraction
+// ======================================================
+
+async function extractPdfText(
+  filePath
+) {
+  try {
+    console.log(
+      "PDF detected."
+    );
+
+    console.log(
+      "Reading PDF file..."
+    );
+
+    const buffer =
+      await fs.readFile(
+        filePath
+      );
+
+    if (!buffer || buffer.length === 0) {
+      throw new Error(
+        "PDF file is empty"
+      );
+    }
+
+    console.log(
+      "PDF size:",
+      buffer.length,
+      "bytes"
+    );
+
+
+    // --------------------------------------------------
+    // Convert Buffer to Uint8Array
+    // --------------------------------------------------
+
+    const pdfData =
+      new Uint8Array(buffer);
+
+
+    // --------------------------------------------------
+    // Create PDF document
+    // --------------------------------------------------
+
+    console.log(
+      "Creating PDF document proxy..."
+    );
+
+    const pdf =
+      await getDocumentProxy(
+        pdfData
+      );
+
+    console.log(
+      "PDF loaded successfully."
+    );
+
+    console.log(
+      "PDF pages:",
+      pdf.numPages
+    );
+
+
+    // --------------------------------------------------
+    // Security / resource limit
+    // --------------------------------------------------
+
+    const MAX_PDF_PAGES = 50;
+
+    if (
+      pdf.numPages >
+      MAX_PDF_PAGES
+    ) {
+      throw new Error(
+        `PDF contains too many pages. Maximum allowed is ${MAX_PDF_PAGES}.`
+      );
+    }
+
+
+    // --------------------------------------------------
+    // Extract text
+    // --------------------------------------------------
+
+    console.log(
+      "Extracting PDF text..."
+    );
+
+    const result =
+      await extractText(
+        pdf,
+        {
+          mergePages: true,
+        }
+      );
+
+
+    let text = "";
+
+    if (
+      typeof result.text ===
+      "string"
+    ) {
+      text =
+        result.text;
+    } else if (
+      Array.isArray(
+        result.text
+      )
+    ) {
+      text =
+        result.text.join(
+          "\n\n"
+        );
+    }
+
+
+    text =
+      text
+        .replace(/\r/g, "")
+        .trim();
+
+
+    console.log(
+      "PDF extraction completed."
+    );
+
+    console.log(
+      "Extracted text length:",
+      text.length
+    );
+
+
+    // --------------------------------------------------
+    // No text
+    // --------------------------------------------------
+
+    if (!text) {
+      console.warn(
+        "PDF contains no selectable text."
+      );
+
+      return {
+        text: "",
+        pageCount:
+          result.totalPages ??
+          pdf.numPages ??
+          null,
+
+        method:
+          "pdf-text-extraction",
+
+        extractionError:
+          "PDF contains no selectable text",
+      };
+    }
+
+
+    // --------------------------------------------------
+    // Success
+    // --------------------------------------------------
+
+    console.log(
+      "PDF text extraction successful."
+    );
+
+    return {
+      text,
+
+      pageCount:
+        result.totalPages ??
+        pdf.numPages ??
+        null,
+
+      method:
+        "pdf-text-extraction",
+
+      extractionError:
+        null,
+    };
+
+  } catch (error) {
+    console.error(
+      "PDF extraction error:"
+    );
+
+    console.error(
+      error
+    );
+
+    return {
+      text: "",
+
+      pageCount:
+        null,
+
+      method:
+        "pdf-extraction-failed",
+
+      extractionError:
+        error?.message ||
+        "PDF text extraction failed",
+    };
+  }
+}
+
+
+// ======================================================
+// DOCX Text Extraction
+// ======================================================
+
+async function extractDocxText(
+  filePath
+) {
+  try {
+    console.log(
+      "DOCX detected."
+    );
+
+    const buffer =
+      await fs.readFile(
+        filePath
+      );
+
+    const result =
+      await mammoth.extractRawText({
+        buffer,
+      });
+
+    const text =
+      result.value
+        ?.replace(/\r/g, "")
+        .trim() || "";
+
+    console.log(
+      "DOCX extraction completed."
+    );
+
+    console.log(
+      "Extracted text length:",
+      text.length
+    );
+
+    return {
+      text,
+
+      pageCount:
+        null,
+
+      method:
+        "docx-text-extraction",
+
+      extractionError:
+        null,
+    };
+
+  } catch (error) {
+    console.error(
+      "DOCX extraction error:",
+      error
+    );
+
+    return {
+      text: "",
+
+      pageCount:
+        null,
+
+      method:
+        "docx-extraction-failed",
+
+      extractionError:
+        error?.message ||
+        "DOCX text extraction failed",
+    };
+  }
+}
+
+
+// ======================================================
+// Image OCR
+// ======================================================
+
+async function extractImageText(
+  filePath
+) {
+  try {
+    console.log(
+      "Image detected."
+    );
+
+    console.log(
+      "Starting Python OCR..."
+    );
+
+    const result =
+      await runPythonOCR(
+        filePath
+      );
+
+    if (!result?.success) {
+      console.error(
+        "Python OCR failed:",
+        result?.error
+      );
+
+      return {
+        text: "",
+
+        pageCount:
+          null,
+
+        method:
+          "ocr-failed",
+
+        ocrConfidence:
+          result?.confidence ??
+          null,
+
+        extractionError:
+          result?.error ||
+          "Python OCR failed",
+      };
+    }
+
+    const text =
+      result.text
+        ?.replace(/\r/g, "")
+        .trim() || "";
+
+    console.log(
+      "Python OCR successful."
+    );
+
+    console.log(
+      "OCR confidence:",
+      result.confidence
+    );
+
+    console.log(
+      "OCR text length:",
+      text.length
+    );
+
+    return {
+      text,
+
+      pageCount:
+        null,
+
+      method:
+        "python-ocr",
+
+      ocrConfidence:
+        result.confidence ??
+        null,
+
+      extractionError:
+        null,
+    };
+
+  } catch (error) {
+    console.error(
+      "Python OCR error:",
+      error
+    );
+
+    return {
+      text: "",
+
+      pageCount:
+        null,
+
+      method:
+        "ocr-failed",
+
+      ocrConfidence:
+        null,
+
+      extractionError:
+        error?.message ||
+        "Python OCR failed",
+    };
+  }
 }
