@@ -1,80 +1,48 @@
-import connectDB from "@/lib/mongodb";
-import User from "@/models/User";
+import { getDb, mapUser } from "@/lib/db";
 import bcrypt from "bcryptjs";
 import jwt from "jsonwebtoken";
 import { cookies } from "next/headers";
 
 export async function POST(request) {
   try {
-    // Connect to MongoDB
-    await connectDB();
+    const sql = await getDb();
 
-    // Get login data
-    const body = await request.json();
-
-    const { email, password } = body;
+    const { email, password } = await request.json();
 
     // Validate fields
     if (!email || !password) {
       return Response.json(
-        {
-          success: false,
-          message: "Email and password are required",
-        },
+        { success: false, message: "Email and password are required" },
         { status: 400 }
       );
     }
 
-    // Clean email
     const cleanEmail = email.trim().toLowerCase();
 
     // Find user
-    const user = await User.findOne({
-      email: cleanEmail,
-    });
+    const [row] = await sql`SELECT * FROM users WHERE email = ${cleanEmail}`;
+    const user = mapUser(row);
 
-    if (!user) {
-      return Response.json(
-        {
-          success: false,
-          message: "Invalid email or password",
-        },
-        { status: 401 }
-      );
-    }
-
-    // Compare password
-    const passwordMatch = await bcrypt.compare(
-      password,
-      user.password
-    );
+    const passwordMatch = user
+      ? await bcrypt.compare(password, user.password)
+      : false;
 
     if (!passwordMatch) {
       return Response.json(
-        {
-          success: false,
-          message: "Invalid email or password",
-        },
+        { success: false, message: "Invalid email or password" },
         { status: 401 }
       );
     }
 
-    // Make sure JWT secret exists
     if (!process.env.JWT_SECRET) {
       throw new Error("JWT_SECRET is not defined");
     }
 
     // Create JWT
     const token = jwt.sign(
-      {
-        userId: user._id.toString(),
-        email: user.email,
-        role: "user",
-      },
+      { userId: user.id, email: user.email, role: "user" },
       process.env.JWT_SECRET,
-      {
-        expiresIn: "7d",
-      }
+      { expiresIn: "7d" }
     );
 
     // Store JWT in HTTP-only cookie
@@ -93,7 +61,7 @@ export async function POST(request) {
         success: true,
         message: "Login successful",
         user: {
-          id: user._id,
+          id: user.id,
           name: user.name,
           email: user.email,
           role: "user",
@@ -106,10 +74,7 @@ export async function POST(request) {
     console.error("Login error:", error);
 
     return Response.json(
-      {
-        success: false,
-        message: "Something went wrong during login",
-      },
+      { success: false, message: "Something went wrong during login" },
       { status: 500 }
     );
   }

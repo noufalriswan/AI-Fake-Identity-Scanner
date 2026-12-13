@@ -1,7 +1,9 @@
 "use client";
 
 import { useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import "../login/login.css";
 
 export default function RegisterPage() {
   const router = useRouter();
@@ -65,11 +67,11 @@ export default function RegisterPage() {
   }
 
   return (
-    <main className="register-container">
-      <div className="register-card">
+    <main className="login-page">
+      <div className="login-card">
         <h1>Create Account</h1>
 
-        <p className="register-subtitle">
+        <p className="login-subtitle">
           Create your account to start detecting fake identities.
         </p>
 
@@ -130,21 +132,15 @@ export default function RegisterPage() {
 
           <button
             type="submit"
-            className="register-button"
+            className="auth-submit"
             disabled={loading}
           >
             {loading ? "Creating Account..." : "Create Account"}
           </button>
         </form>
 
-        <p className="login-link">
-          Already have an account?{" "}
-          <button
-            type="button"
-            onClick={() => router.push("/login")}
-          >
-            Login
-          </button>
+        <p className="auth-switch">
+          Already have an account? <Link href="/login">Login</Link>
         </p>
       </div>
     </main>

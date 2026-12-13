@@ -12,52 +12,50 @@ export default function DashboardPage() {
 
   const [dashboard, setDashboard] = useState(null);
 
-  async function loadDashboard() {
-    try {
-      setLoading(true);
-      setError("");
+  // Fetches dashboard data without touching React state.
+  // Returns null when the user was redirected to /login.
+  async function requestDashboard() {
+    const response = await fetch("/api/dashboard", {
+      method: "GET",
+      credentials: "include",
+      cache: "no-store",
+    });
 
-      const response = await fetch(
-        "/api/dashboard",
-        {
-          method: "GET",
-          credentials: "include",
-          cache: "no-store",
-        }
-      );
-
-      const data = await response.json();
-
-      if (response.status === 401) {
-        router.replace("/login");
-        return;
-      }
-
-      if (!response.ok) {
-        throw new Error(
-          data.message ||
-            "Failed to load dashboard"
-        );
-      }
-
-      setDashboard(data);
-    } catch (error) {
-      console.error(
-        "Dashboard loading error:",
-        error
-      );
-
-      setError(
-        error.message ||
-          "Unable to load dashboard"
-      );
-    } finally {
-      setLoading(false);
+    if (response.status === 401) {
+      router.replace("/login");
+      return null;
     }
+
+    const data = await response.json();
+
+    if (!response.ok) {
+      throw new Error(data.message || "Failed to load dashboard");
+    }
+
+    return data;
+  }
+
+  function handleData(data) {
+    if (data) setDashboard(data);
+    setLoading(false);
+  }
+
+  function handleError(error) {
+    console.error("Dashboard loading error:", error);
+    setError(error.message || "Unable to load dashboard");
+    setLoading(false);
+  }
+
+  // Retry button: show the loader again, then refetch.
+  function loadDashboard() {
+    setLoading(true);
+    setError("");
+    requestDashboard().then(handleData, handleError);
   }
 
   useEffect(() => {
-    loadDashboard();
+    requestDashboard().then(handleData, handleError);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   function formatFileSize(bytes) {

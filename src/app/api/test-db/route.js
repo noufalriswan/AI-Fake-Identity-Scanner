@@ -1,21 +1,20 @@
-import connectDB from "@/lib/mongodb";
+import { getDb } from "@/lib/db";
 
 export async function GET() {
   try {
-    await connectDB();
+    const sql = await getDb();
+    const [{ now }] = await sql`SELECT now()`;
 
     return Response.json({
       success: true,
-      message: "MongoDB connected successfully",
+      message: "Neon database connected successfully",
+      serverTime: now,
     });
   } catch (error) {
-    console.error("MongoDB connection error:", error);
+    console.error("Database connection error:", error);
 
     return Response.json(
-      {
-        success: false,
-        message: "MongoDB connection failed",
-      },
+      { success: false, message: "Database connection failed" },
       { status: 500 }
     );
   }

@@ -1,89 +1,86 @@
-import connectDB from "@/lib/mongodb";
+import { NextResponse } from "next/server";
+
+import { getDb, isValidId, mapDocument, mapScan } from "@/lib/db";
 import { getAuthenticatedUser } from "@/lib/auth";
-import ScanResult from "@/models/ScanResult";
+
+export const runtime = "nodejs";
+
+function fail(message, status, error) {
+  return NextResponse.json(
+    {
+      success: false,
+      message,
+      error: process.env.NODE_ENV === "development" ? error?.message : undefined,
+    },
+    { status }
+  );
+}
 
 export async function GET(request, { params }) {
   try {
+    // Authentication
     const user = await getAuthenticatedUser();
 
     if (!user) {
-      return Response.json(
-        {
-          success: false,
-          message: "Unauthorized. Please login first.",
-        },
-        { status: 401 }
-      );
+      return fail("Unauthorized.", 401);
     }
-
-    await connectDB();
 
     const { id } = await params;
 
-    const scan = await ScanResult.findOne({
-      _id: id,
-      userId: user._id,
-    })
-      .populate(
-        "documentId",
-        "fileName fileType fileSize status createdAt"
-      )
-      .lean();
-
-    if (!scan) {
-      return Response.json(
-        {
-          success: false,
-          message: "Scan result not found",
-        },
-        { status: 404 }
-      );
+    if (!isValidId(id)) {
+      return fail("Invalid scan ID.", 400);
     }
 
-    return Response.json(
-      {
-        success: true,
+    const sql = await getDb();
 
-        scan: {
-          id: scan._id.toString(),
+    // Find scan (only the owner's)
+    const [scanRow] = await sql`
+      SELECT * FROM scan_results WHERE id = ${id} AND user_id = ${user.id}
+    `;
 
-          document: scan.documentId
-            ? {
-                id: scan.documentId._id.toString(),
-                fileName: scan.documentId.fileName,
-                fileType: scan.documentId.fileType,
-                fileSize: scan.documentId.fileSize,
-                status: scan.documentId.status,
-                createdAt: scan.documentId.createdAt,
-              }
-            : null,
+    const scan = mapScan(scanRow);
 
-          status: scan.status,
+    if (!scan) {
+      return fail("Scan result not found.", 404);
+    }
 
-          riskScore: scan.riskScore,
+    const [docRow] = await sql`SELECT * FROM documents WHERE id = ${scan.documentId}`;
+    const document = mapDocument(docRow);
 
-          detectedIssues:
-            scan.detectedIssues || [],
+    const extractedText = scan.extractedText || "";
 
-          extractedData:
-            scan.extractedData || {},
+    const extraction = {
+      method: scan.extraction?.method || "unknown",
+      textLength: scan.extraction?.textLength ?? extractedText.length,
+      pageCount: scan.extraction?.pageCount ?? null,
+      ocrConfidence: scan.extraction?.ocrConfidence ?? null,
+      extractionError: scan.extraction?.extractionError || null,
+    };
 
-          analysis: scan.analysis || "",
+    const riskScore = Number(scan.riskScore ?? 0);
 
-          createdAt: scan.createdAt,
-        },
-      },
+    const riskLevel =
+      scan.riskLevel ||
+      (riskScore >= 70 ? "HIGH" : riskScore >= 40 ? "MEDIUM" : "LOW");
+
+    const result = {
+      ...scan,
+      status: scan.status || "verified",
+      riskScore,
+      riskLevel,
+      extractedText,
+      extraction,
+      // The results page expects the document object here
+      documentId: document,
+    };
+
+    return NextResponse.json(
+      { success: true, scan: result, result, document },
       { status: 200 }
     );
   } catch (error) {
-    console.error("Get scan result error:", error);
+    console.error("Get scan error:", error);
 
-    return Response.json(
-      {
-        success: false,
-        message: "Failed to load scan result",
-      },
-      { status: 500 }
-    );
+    return fail("Failed to load scan result.", 500, error);
   }
 }

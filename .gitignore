@@ -39,3 +39,10 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# uploaded user documents (may contain personal ID data)
+/storage/
+
+# python
+__pycache__/
+*.pyc

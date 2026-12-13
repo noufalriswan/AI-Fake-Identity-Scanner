@@ -1,477 +1,185 @@
-import mongoose from "mongoose";
+import { NextResponse } from "next/server";
 
-import connectDB from "@/lib/mongodb";
+import { getDb, isValidId, mapDocument, mapScan } from "@/lib/db";
 import { getAuthenticatedUser } from "@/lib/auth";
 
-import Document from "@/models/Document";
-import ScanResult from "@/models/ScanResult";
-
-import { extractDocumentText } from "@/lib/documentExtractor";
-import { analyzeDocument } from "@/lib/scanner";
+import { extractAndAnalyzeDocument } from "@/lib/scanner";
 
 export const runtime = "nodejs";
 
+function fail(message, status, error) {
+  return NextResponse.json(
+    {
+      success: false,
+      message,
+      error: process.env.NODE_ENV === "development" ? error?.message : undefined,
+    },
+    { status }
+  );
+}
 
-// ======================================================
-// POST /api/scans/create
-// ======================================================
+function asArray(value) {
+  return Array.isArray(value) ? value : [];
+}
+
+function asObject(value) {
+  return value && typeof value === "object" ? value : {};
+}
 
 export async function POST(request) {
   let document = null;
+  let sql = null;
 
   try {
-    // --------------------------------------------------
-    // Authentication
-    // --------------------------------------------------
+    console.log("\n======================================");
+    console.log("DOCUMENT SCANNING STARTED");
+    console.log("======================================");
 
-    const user =
-      await getAuthenticatedUser();
+    // Authentication
+    const user = await getAuthenticatedUser();
 
     if (!user) {
-      return Response.json(
-        {
-          success: false,
-          message:
-            "Unauthorized. Please login first.",
-        },
-        {
-          status: 401,
-        }
-      );
+      return fail("Unauthorized. Please login first.", 401);
     }
 
+    sql = await getDb();
 
-    // --------------------------------------------------
-    // Database
-    // --------------------------------------------------
+    // Request body
+    const body = await request.json();
+    const documentId = body?.documentId;
 
-    await connectDB();
-
-
-    // --------------------------------------------------
-    // Read request body
-    // --------------------------------------------------
-
-    const body =
-      await request.json();
-
-    const documentId =
-      body?.documentId;
-
+    console.log("Document ID:", documentId);
 
     if (!documentId) {
-      return Response.json(
-        {
-          success: false,
-          message:
-            "Document ID is required.",
-        },
-        {
-          status: 400,
-        }
-      );
+      return fail("documentId is required.", 400);
     }
 
-
-    // --------------------------------------------------
-    // Validate ObjectId
-    // --------------------------------------------------
-
-    if (
-      !mongoose.Types.ObjectId.isValid(
-        documentId
-      )
-    ) {
-      return Response.json(
-        {
-          success: false,
-          message:
-            "Invalid document ID.",
-        },
-        {
-          status: 400,
-        }
-      );
+    if (!isValidId(documentId)) {
+      return fail("Invalid document ID.", 400);
     }
 
+    // Find the user's document
+    const [docRow] = await sql`
+      SELECT * FROM documents WHERE id = ${documentId} AND user_id = ${user.id}
+    `;
 
-    // --------------------------------------------------
-    // Find document owned by user
-    // --------------------------------------------------
-
-    document =
-      await Document.findOne({
-        _id: documentId,
-        userId: user._id,
-      });
-
+    document = mapDocument(docRow);
 
     if (!document) {
-      return Response.json(
-        {
-          success: false,
-          message:
-            "Document not found.",
-        },
-        {
-          status: 404,
-        }
-      );
+      return fail("Document not found.", 404);
     }
 
+    console.log("Document found:", document.fileName);
 
-    console.log(
-      "=========================================="
-    );
+    // Already scanned?
+    const [existingRow] = await sql`
+      SELECT * FROM scan_results WHERE document_id = ${document.id} AND user_id = ${user.id}
+    `;
 
-    console.log(
-      "SCAN STARTED"
-    );
+    if (existingRow) {
+      const existingScan = mapScan(existingRow);
 
-    console.log(
-      "Document:",
-      document.fileName
-    );
+      console.log("Existing scan found:", existingScan.id);
 
-    console.log(
-      "Document ID:",
-      document._id.toString()
-    );
-
-    console.log(
-      "File:",
-      document.fileUrl
-    );
-
-    console.log(
-      "=========================================="
-    );
-
-
-    // --------------------------------------------------
-    // Check existing scan
-    // --------------------------------------------------
-
-    const existingScan =
-      await ScanResult.findOne({
-        documentId:
-          document._id,
-
-        userId:
-          user._id,
-      });
-
-
-    if (existingScan) {
-      console.log(
-        "Existing scan found."
-      );
-
-      return Response.json(
+      return NextResponse.json(
         {
           success: true,
-
-          message:
-            "Document has already been scanned.",
-
-          scan: {
-            id:
-              existingScan._id.toString(),
-
-            status:
-              existingScan.status,
-
-            riskScore:
-              existingScan.riskScore,
-
-            detectedIssues:
-              existingScan.detectedIssues,
-
-            extractedData:
-              existingScan.extractedData,
-
-            analysis:
-              existingScan.analysis,
-          },
+          message: "Scan already completed.",
+          scanId: existingScan.id,
+          scan: existingScan,
+          result: existingScan,
         },
-        {
-          status: 200,
-        }
+        { status: 200 }
       );
     }
 
+    // Mark document as processing
+    await sql`UPDATE documents SET status = 'processing', updated_at = now() WHERE id = ${document.id}`;
 
-    // --------------------------------------------------
-    // Mark document processing
-    // --------------------------------------------------
+    console.log("Starting document analysis...");
 
-    document.status =
-      "processing";
+    // Extract + analyze
+    const analysisResult = await extractAndAnalyzeDocument(document);
 
-    await document.save();
+    console.log("Document analysis completed.");
+    console.log("Extraction method:", analysisResult?.extraction?.method);
+    console.log("Risk score:", analysisResult?.riskScore);
 
+    const extractedText = analysisResult?.extractedText || "";
 
-    // --------------------------------------------------
-    // STEP 1
-    // Extract document text
-    // --------------------------------------------------
+    const extraction = {
+      method: analysisResult?.extraction?.method || "unknown",
+      textLength: analysisResult?.extraction?.textLength ?? extractedText.length,
+      pageCount: analysisResult?.extraction?.pageCount ?? null,
+      ocrConfidence: analysisResult?.extraction?.ocrConfidence ?? null,
+      extractionError: analysisResult?.extraction?.extractionError ?? null,
+    };
 
-    console.log(
-      "STEP 1: Extracting document text..."
+    const riskScore = Math.max(
+      0,
+      Math.min(100, Math.round(Number(analysisResult?.riskScore ?? 0)) || 0)
     );
 
-    const extractedDocument =
-      await extractDocumentText(
-        document
-      );
+    const status = ["verified", "suspicious", "fake"].includes(analysisResult?.status)
+      ? analysisResult.status
+      : "verified";
 
+    const riskLevel = ["LOW", "MEDIUM", "HIGH"].includes(analysisResult?.riskLevel)
+      ? analysisResult.riskLevel
+      : "LOW";
 
-    console.log(
-      "Extraction method:",
-      extractedDocument?.method
-    );
-
-    console.log(
-      "Extracted text length:",
-      extractedDocument?.text
-        ?.length || 0
-    );
-
-    console.log(
-      "Page count:",
-      extractedDocument?.pageCount
-    );
-
-
-    // --------------------------------------------------
-    // Check extraction error
-    // --------------------------------------------------
-
-    if (
-      extractedDocument?.method ===
-        "pdf-extraction-failed" ||
-      extractedDocument?.method ===
-        "docx-extraction-failed"
-    ) {
-      console.error(
-        "Document extraction failed:",
-        extractedDocument?.extractionError
-      );
-
-      document.status =
-        "failed";
-
-      await document.save();
-
-      return Response.json(
-        {
-          success: false,
-
-          message:
-            "Document text extraction failed.",
-
-          error:
-            extractedDocument?.extractionError ||
-            "Could not extract document text.",
-
-          extraction:
-            extractedDocument,
-        },
-        {
-          status: 422,
-        }
-      );
-    }
-
-
-    // --------------------------------------------------
-    // STEP 2
-    // Analyze document
-    // --------------------------------------------------
-
-    console.log(
-      "STEP 2: Analyzing document..."
-    );
-
-    const analysis =
-      await analyzeDocument(
-        document,
-        extractedDocument
-      );
-
-
-    console.log(
-      "Analysis completed."
-    );
-
-    console.log(
-      "Status:",
-      analysis.status
-    );
-
-    console.log(
-      "Risk score:",
-      analysis.riskScore
-    );
-
-
-    // --------------------------------------------------
-    // STEP 3
     // Save scan result
-    // --------------------------------------------------
+    const [scanRow] = await sql`
+      INSERT INTO scan_results (
+        document_id, user_id, status, risk_score, risk_level,
+        detected_issues, risk_reasons, extracted_text, extraction,
+        extracted_data, document_classification, identity_validation,
+        text_tampering, visual_tampering, analysis
+      ) VALUES (
+        ${document.id}, ${user.id}, ${status}, ${riskScore}, ${riskLevel},
+        ${JSON.stringify(asArray(analysisResult?.detectedIssues))}::jsonb,
+        ${JSON.stringify(asArray(analysisResult?.riskReasons))}::jsonb,
+        ${extractedText},
+        ${JSON.stringify(extraction)}::jsonb,
+        ${JSON.stringify(asObject(analysisResult?.extractedData))}::jsonb,
+        ${JSON.stringify(asObject(analysisResult?.documentClassification))}::jsonb,
+        ${JSON.stringify(asObject(analysisResult?.identityValidation))}::jsonb,
+        ${JSON.stringify(asObject(analysisResult?.textTampering))}::jsonb,
+        ${JSON.stringify(asObject(analysisResult?.visualTampering))}::jsonb,
+        ${analysisResult?.analysis || ""}
+      )
+      RETURNING *
+    `;
 
-    console.log(
-      "STEP 3: Saving scan result..."
-    );
+    const scan = mapScan(scanRow);
 
-    const scan =
-      await ScanResult.create({
-        documentId:
-          document._id,
-
-        userId:
-          user._id,
-
-        status:
-          analysis.status,
-
-        riskScore:
-          analysis.riskScore,
-
-        detectedIssues:
-          analysis.detectedIssues,
-
-        extractedData:
-          analysis.extractedData,
-
-        analysis:
-          analysis.analysis,
-      });
-
-
-    // --------------------------------------------------
     // Mark document completed
-    // --------------------------------------------------
+    await sql`UPDATE documents SET status = 'completed', updated_at = now() WHERE id = ${document.id}`;
 
-    document.status =
-      "completed";
+    console.log("======================================");
+    console.log("DOCUMENT SCANNING COMPLETED");
+    console.log("Scan ID:", scan.id, "| Risk:", scan.riskScore, scan.riskLevel, "| Status:", scan.status);
+    console.log("======================================\n");
 
-    await document.save();
-
-
-    console.log(
-      "=========================================="
-    );
-
-    console.log(
-      "SCAN COMPLETED SUCCESSFULLY"
-    );
-
-    console.log(
-      "Scan ID:",
-      scan._id.toString()
-    );
-
-    console.log(
-      "=========================================="
-    );
-
-
-    // --------------------------------------------------
-    // Return response
-    // --------------------------------------------------
-
-    return Response.json(
+    return NextResponse.json(
       {
         success: true,
-
-        message:
-          "Document scanned successfully.",
-
-        scan: {
-          id:
-            scan._id.toString(),
-
-          status:
-            scan.status,
-
-          riskScore:
-            scan.riskScore,
-
-          detectedIssues:
-            scan.detectedIssues,
-
-          extractedData:
-            scan.extractedData,
-
-          analysis:
-            scan.analysis,
-
-          createdAt:
-            scan.createdAt,
-        },
+        message: "Document scanned successfully.",
+        scanId: scan.id,
+        scan,
+        result: scan,
       },
-      {
-        status: 201,
-      }
+      { status: 200 }
     );
-
   } catch (error) {
+    console.error("DOCUMENT SCANNING ERROR", error);
 
-    console.error(
-      "=========================================="
-    );
-
-    console.error(
-      "SCAN ERROR"
-    );
-
-    console.error(
-      error
-    );
-
-    console.error(
-      "=========================================="
-    );
-
-
-    // --------------------------------------------------
-    // Mark document failed
-    // --------------------------------------------------
-
-    if (document) {
-      try {
-        document.status =
-          "failed";
-
-        await document.save();
-      } catch (statusError) {
-        console.error(
-          "Could not update document status:",
-          statusError
-        );
-      }
+    if (document && sql) {
+      await sql`UPDATE documents SET status = 'failed', updated_at = now() WHERE id = ${document.id}`.catch(
+        (e) => console.error("Could not update document status:", e)
+      );
     }
 
-
-    // --------------------------------------------------
-    // Return detailed error
-    // --------------------------------------------------
-
-    return Response.json(
-      {
-        success: false,
-
-        message:
-          "Something went wrong while scanning the document.",
-
-        error:
-          error?.message ||
-          "Unknown scan error.",
-      },
-      {
-        status: 500,
-      }
-    );
+    return fail("Document scanning failed.", 500, error);
   }
 }

@@ -2,23 +2,25 @@ import Link from "next/link";
 
 export default function HomePage() {
   return (
-    <main>
-      <h1>AI Fake Identity Detection</h1>
+    <main className="home">
 
-      <p>
-        Detect suspicious or fake identity documents using AI-powered
-        document analysis.
-      </p>
+      <section className="hero">
 
-      <div>
-        <Link href="/login">
-          <button>Login</button>
-        </Link>
+        <p className="badge">AI-Powered Identity Verification</p>
 
-        <Link href="/register">
-          <button>Register</button>
-        </Link>
-      </div>
+        <h1>AI Fake Identity Detection</h1>
+
+        <p className="description"> Detect suspicious or fake identity documents using AI-powered document analysis. </p>
+
+        <div className="actions">
+
+          <Link href="/login" className="btn btn-primary"> Login </Link>
+          <Link href="/register" className="btn btn-secondary"> Register </Link>
+
+        </div>
+
+      </section>
+
     </main>
   );
 }

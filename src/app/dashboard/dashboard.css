@@ -1,6 +1,6 @@
 .dashboard-page {
   min-height: 100vh;
-  background: #f5f7fb;
+  background: var(--bg);
   padding: 40px 20px;
 }
 
@@ -201,8 +201,9 @@
 }
 
 .quick-upload {
-  background: #111827;
-  color: white;
+  background: linear-gradient(135deg, #eff6ff 0%, #ffffff 100%);
+  border: 1px solid #dbeafe;
+  color: var(--text);
   border-radius: 14px;
   padding: 28px;
 
@@ -222,7 +223,7 @@
 .quick-upload p {
   margin: 0;
   max-width: 650px;
-  color: #d1d5db;
+  color: var(--text-muted);
   line-height: 1.6;
   font-size: 14px;
 }
@@ -235,11 +236,16 @@
   border: none;
   border-radius: 8px;
 
-  background: white;
-  color: #111827;
+  background: var(--primary);
+  color: #ffffff;
 
   font-weight: 600;
   cursor: pointer;
+  transition: background 0.2s ease;
+}
+
+.quick-upload button:hover {
+  background: var(--primary-hover);
 }
 
 .recent-section {
