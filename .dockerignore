@@ -1,0 +1,10 @@
+.git
+.next
+node_modules
+.env*
+storage
+ocr-service/venv
+ocr-service/test.pdf
+**/__pycache__
+*.pyc
+npm-debug.log*

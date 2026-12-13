@@ -1,0 +1,5 @@
+numpy>=2.0
+opencv-python-headless>=4.10
+pillow>=11.0
+pymupdf>=1.25
+pytesseract>=0.3.13

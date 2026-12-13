@@ -20,8 +20,7 @@ export function runPythonPDFExtractor(
         path.join(
           process.cwd(),
           "ocr-service",
-          "pdf",
-          "_extractor.py"
+          "pdf_extractor.py"
         );
 
 
